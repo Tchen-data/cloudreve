@@ -1,3 +1,5 @@
+**Community fork** · [Google sign-in via OIDC — build and configuration](OIDC.md)
+
 [中文版本](https://github.com/cloudreve/cloudreve/blob/master/README_zh-CN.md)
 
 <h1 align="center">

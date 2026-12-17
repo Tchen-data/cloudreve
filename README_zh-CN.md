@@ -1,3 +1,5 @@
+**社区版分支** · [Google 单点登录构建与配置](OIDC.md)
+
 [English Version](https://github.com/cloudreve/cloudreve/blob/master/README.md)
 
 <h1 align="center">
