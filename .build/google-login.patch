@@ -1,0 +1,237 @@
+diff --git a/public/locales/en-US/application.json b/public/locales/en-US/application.json
+index 57d9cea..27f70bc 100644
+--- a/public/locales/en-US/application.json
++++ b/public/locales/en-US/application.json
+@@ -1,5 +1,7 @@
+ {
+   "login": {
++    "googleSignIn": "Sign in with Google",
++    "googleSignInFailed": "Google sign-in failed. Try again or use another sign-in method.",
+     "lastStep": "Last step",
+     "siginToYourAccount": "Sign in to your account",
+     "createNewAccount": "Create a new account",
+diff --git a/public/locales/zh-CN/application.json b/public/locales/zh-CN/application.json
+index cd4cae4..b54df60 100644
+--- a/public/locales/zh-CN/application.json
++++ b/public/locales/zh-CN/application.json
+@@ -1,5 +1,7 @@
+ {
+   "login": {
++    "googleSignIn": "使用 Google 账号登录",
++    "googleSignInFailed": "Google 登录失败，请重试或使用其他登录方式。",
+     "lastStep": "最后一步",
+     "siginToYourAccount": "登录你的账号",
+     "createNewAccount": "创建新账号",
+diff --git a/public/locales/zh-TW/application.json b/public/locales/zh-TW/application.json
+index bcdc150..f7dc108 100644
+--- a/public/locales/zh-TW/application.json
++++ b/public/locales/zh-TW/application.json
+@@ -1,5 +1,7 @@
+ {
+   "login": {
++    "googleSignIn": "使用 Google 帳戶登入",
++    "googleSignInFailed": "Google 登入失敗，請重試或使用其他登入方式。",
+     "lastStep": "最後一步",
+     "siginToYourAccount": "登入你的賬號",
+     "createNewAccount": "建立新賬號",
+diff --git a/src/component/Pages/Login/Phases/PhaseCollectEmail.tsx b/src/component/Pages/Login/Phases/PhaseCollectEmail.tsx
+index 423836b..f48d800 100644
+--- a/src/component/Pages/Login/Phases/PhaseCollectEmail.tsx
++++ b/src/component/Pages/Login/Phases/PhaseCollectEmail.tsx
+@@ -1,12 +1,13 @@
+-import { Box, Divider, FormControl, Link, Stack } from "@mui/material";
+-import { useEffect } from "react";
++import { Box, Button, Divider, FormControl, Link, Stack } from "@mui/material";
++import { useEffect, useState } from "react";
+ import { Trans, useTranslation } from "react-i18next";
+ import { Link as RouterLink } from "react-router-dom";
+ import { LoginResponse } from "../../../../api/user.ts";
+-import { useAppSelector } from "../../../../redux/hooks.ts";
++import { useAppDispatch, useAppSelector } from "../../../../redux/hooks.ts";
+ import { useQuery } from "../../../../util";
+ import { OutlineIconTextField } from "../../../Common/Form/OutlineIconTextField.tsx";
+ import MailOutlined from "../../../Icons/MailOutlined.tsx";
++import { googleStatus, startGoogleLogin } from "../Signin/google.ts";
+ import PasskeyLoginButton from "../Signin/PasskeyLoginButton.tsx";
+ import { Control } from "../Signin/SignIn.tsx";
+
+@@ -56,7 +57,15 @@ const PhaseCollectEmail = ({ email, setEmail, control, onOAuthPasskeyLogin }: Ph
+   const tos = useAppSelector((state) => state.siteConfig.login.config.tos_url);
+   const privacyPolicy = useAppSelector((state) => state.siteConfig.login.config.privacy_policy_url);
+
+-  const showFooter = tos || privacyPolicy || authn;
++  const dispatch = useAppDispatch();
++  const [googleEnabled, setGoogleEnabled] = useState(false);
++  const showFooter = tos || privacyPolicy || authn || googleEnabled;
++
++  useEffect(() => {
++    dispatch(googleStatus())
++      .then((status) => setGoogleEnabled(status?.enabled === true))
++      .catch(() => setGoogleEnabled(false));
++  }, [dispatch]);
+
+   useEffect(() => {
+     if (!!query.get("email")) {
+@@ -97,7 +106,33 @@ const PhaseCollectEmail = ({ email, setEmail, control, onOAuthPasskeyLogin }: Ph
+       {showFooter && (
+         <>
+           <Divider sx={{ my: 2 }} />
+-          <Stack spacing={1}>{authn && <PasskeyLoginButton autoComplete onLoginSuccess={onOAuthPasskeyLogin} />}</Stack>
++          <Stack spacing={1}>
++            {googleEnabled && (
++              <Button
++                fullWidth
++                type="button"
++                variant="outlined"
++                onClick={startGoogleLogin}
++                sx={(theme) => {
++                  const dark = theme.palette.mode === "dark";
++                  return {
++                    color: dark ? "#e3e3e3" : "#1f1f1f",
++                    bgcolor: dark ? "#131314" : "#fff",
++                    borderColor: dark ? "#8e918f" : "#747775",
++                    minHeight: 40,
++                    px: "12px",
++                    gap: "10px",
++                    font: '500 14px/20px "Roboto", sans-serif',
++                    "&:hover": { bgcolor: dark ? "#272729" : "#f2f2f2" },
++                  };
++                }}
++              >
++                <img src="/assets/google-g.png" alt="" width={18} />
++                {t("login.googleSignIn", "Sign in with Google")}
++              </Button>
++            )}
++            {authn && <PasskeyLoginButton autoComplete onLoginSuccess={onOAuthPasskeyLogin} />}
++          </Stack>
+           <LegalLinks />
+         </>
+       )}
+diff --git a/src/component/Pages/Login/Signin/SignIn.tsx b/src/component/Pages/Login/Signin/SignIn.tsx
+index 8bd172e..1357490 100644
+--- a/src/component/Pages/Login/Signin/SignIn.tsx
++++ b/src/component/Pages/Login/Signin/SignIn.tsx
+@@ -1,6 +1,6 @@
+ import { ArrowBackIos } from "@mui/icons-material";
+ import { LoadingButton } from "@mui/lab";
+-import { Box, Button, Typography } from "@mui/material";
++import { Box, Button, CircularProgress, Typography } from "@mui/material";
+ import { enqueueSnackbar } from "notistack";
+ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { useTranslation } from "react-i18next";
+@@ -31,6 +31,7 @@ import PhaseCollectPassword from "../Phases/PhaseCollectPassword.tsx";
+ import PhaseConsent from "../Phases/PhaseConsent.tsx";
+ import PhaseForgetPassword from "../Phases/PhaseForgetPassword.tsx";
+ import PhaseSignupNeeded from "../Phases/PhaseSignupNeeded.tsx";
++import { finishGoogleLogin, takeGoogleRedirect } from "./google.ts";
+ import "../SideTransition.css";
+
+ // Local storage key for OAuth redirect
+@@ -97,6 +98,38 @@ const EmailLogin = ({ oauthConsent }: SignInProps) => {
+   const twoFaSession = useRef<string>("");
+   const [loginOptions, setLoginOptions] = useState<PrepareLoginResponse>();
+
++  const oidc = isOAuthFlow ? null : query.get("oidc");
++  const handled = useRef(false);
++  const [finishing, setFinishing] = useState(oidc === "finish");
++  useEffect(() => {
++    if ((oidc !== "finish" && oidc !== "error") || handled.current) return;
++    handled.current = true;
++    const redirect = takeGoogleRedirect();
++    // Remove the one-time marker before the request, retaining the destination for 2FA and retries.
++    navigate(redirect ? "/session?redirect=" + encodeURIComponent(redirect) : "/session", { replace: true });
++    const failed = () =>
++      enqueueSnackbar({
++        message: t("login.googleSignInFailed", "Google sign-in failed. Try again or use another sign-in method."),
++        variant: "error",
++        action: DefaultCloseAction,
++      });
++    if (oidc === "error") {
++      failed();
++      return;
++    }
++    dispatch(finishGoogleLogin())
++      .then((session) => dispatch(refreshUserSession(session, redirect)))
++      .catch((e) => {
++        if (e instanceof AppError && e.code === Code.Continue && typeof e.response.data === "string") {
++          twoFaSession.current = e.response.data;
++          setPhase(EmailLoginPhase.Collect2FA);
++        } else {
++          failed();
++        }
++      })
++      .finally(() => setFinishing(false));
++  }, [dispatch, navigate, oidc, t]);
++
+   // OAuth-specific state
+   const [oauthError, setOauthError] = useState<string | null>(null);
+   const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
+@@ -372,7 +405,7 @@ const EmailLogin = ({ oauthConsent }: SignInProps) => {
+           title: t("login.2FA"),
+           nextButtonText: t("login.signIn"),
+           showBackButton: true,
+-          previous: EmailLoginPhase.CollectPassword,
++          previous: loginOptions ? EmailLoginPhase.CollectPassword : EmailLoginPhase.CollectEmail,
+         };
+         break;
+       case EmailLoginPhase.ForgetPassword:
+@@ -425,7 +458,15 @@ const EmailLogin = ({ oauthConsent }: SignInProps) => {
+       ),
+     };
+     return phaseSetting;
+-  }, [phase, t, loading, sendConsent]);
++  }, [phase, t, loading, sendConsent, loginOptions]);
++
++  if (finishing) {
++    return (
++      <Box sx={{ py: 5, textAlign: "center" }}>
++        <CircularProgress size={24} />
++      </Box>
++    );
++  }
+
+   // Render OAuth error state
+   if (oauthError) {
+diff --git a/src/component/Pages/Login/Signin/google.ts b/src/component/Pages/Login/Signin/google.ts
+new file mode 100644
+index 0000000..43acb67
+--- /dev/null
++++ b/src/component/Pages/Login/Signin/google.ts
+@@ -0,0 +1,37 @@
++import { ApiPrefix, defaultOpts, send } from "../../../../api/request.ts";
++import { LoginResponse } from "../../../../api/user.ts";
++
++const returnKey = "cloudreve.oidc.return";
++const options = () => ({ ...defaultOpts, noCredential: true, bypassSnackbar: () => true });
++
++export const googleStatus = () => send<{ enabled: boolean }>("/session/oidc/status", { method: "GET" }, options());
++export const finishGoogleLogin = () => send<LoginResponse>("/session/oidc/finish", { method: "POST" }, options());
++
++// The OIDC callback has a fixed URL. Only a local route may survive the round-trip.
++function localRoute(value: string | null): string | null {
++  if (!value?.startsWith("/") || value.startsWith("//") || /[\\\x00-\x1f]/.test(value)) return null;
++  const url = new URL(value, window.location.origin);
++  if (url.origin !== window.location.origin || url.pathname.startsWith("//") || url.pathname === "/session") return null;
++  return url.pathname + url.search + url.hash;
++}
++
++export function startGoogleLogin() {
++  const { pathname, search } = window.location;
++  const redirect = pathname === "/session/authorize" ? pathname + search : new URLSearchParams(search).get("redirect");
++  try {
++    sessionStorage.setItem(returnKey, localRoute(redirect) ?? "");
++  } catch {
++    // Without session storage the default destination is the user's home.
++  }
++  window.location.assign(ApiPrefix + "/session/oidc/start");
++}
++
++export function takeGoogleRedirect(): string | null {
++  try {
++    const route = sessionStorage.getItem(returnKey);
++    sessionStorage.removeItem(returnKey);
++    return localRoute(route);
++  } catch {
++    return null;
++  }
++}
