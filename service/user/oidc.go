@@ -225,7 +225,9 @@ func (s *OIDCLogin) Callback(c *gin.Context) error {
 }
 
 func (s *OIDCLogin) Finish(c *gin.Context) (*ent.User, string, error) {
-	denied := serializer.NewError(serializer.CodeCredentialInvalid, "Invalid or expired login", nil)
+	// CredentialInvalid tells the frontend to sign out the current Cloudreve
+	// account. A rejected handoff only invalidates this new login attempt.
+	denied := serializer.NewError(serializer.CodeNoPermissionErr, "Invalid or expired login", nil)
 	cookie, err := c.Cookie(oidcCookie)
 	if err != nil || cookie == "" || !strings.EqualFold(c.Request.Host, s.redirect.Host) ||
 		c.GetHeader("Origin") != "https://"+s.redirect.Host {

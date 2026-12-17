@@ -246,12 +246,27 @@ func TestOIDCLogin(t *testing.T) {
 		users.account = account
 		grant := approved()
 		account.Status = user.StatusManualBanned
-		require.NotZero(t, reply(request("POST", "oidc/finish", grant, testOrigin, "")).Code)
+		require.Equal(t, serializer.CodeNoPermissionErr, reply(request("POST", "oidc/finish", grant, testOrigin, "")).Code)
 		account.Status = user.StatusActive
+	})
+	t.Run("stale finish does not signal logout of an existing session", func(t *testing.T) {
+		grant := approved()
+		valid := reply(request("POST", "oidc/finish", grant, testOrigin, ""))
+		require.Zero(t, valid.Code)
+		pair := valid.Data.(map[string]any)["token"].(map[string]any)
+		for _, cookie := range []*http.Cookie{nil, grant} {
+			res := request("POST", "oidc/finish", cookie, testOrigin, "")
+			require.Equal(t, http.StatusOK, res.Code)
+			body := reply(res)
+			require.Equal(t, serializer.CodeNoPermissionErr, body.Code)
+			require.Nil(t, body.Data)
+		}
+		_, err := tokens.Refresh(context.Background(), pair["refresh_token"].(string))
+		require.NoError(t, err)
 	})
 	t.Run("only one same-origin finish can receive native tokens", func(t *testing.T) {
 		grant := approved()
-		require.NotZero(t, reply(request("POST", "oidc/finish", grant, "https://another.example", "")).Code)
+		require.Equal(t, serializer.CodeNoPermissionErr, reply(request("POST", "oidc/finish", grant, "https://another.example", "")).Code)
 		results := make(chan *httptest.ResponseRecorder, 2)
 		for range 2 {
 			go func() { results <- request("POST", "oidc/finish", grant, testOrigin, "") }()
@@ -266,6 +281,8 @@ func TestOIDCLogin(t *testing.T) {
 				pair := data["token"].(map[string]any)
 				require.NotEmpty(t, pair["access_token"])
 				require.NotEmpty(t, pair["refresh_token"])
+			} else {
+				require.Equal(t, serializer.CodeNoPermissionErr, resp.Code)
 			}
 		}
 		require.Equal(t, 1, successes)
