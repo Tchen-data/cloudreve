@@ -143,9 +143,16 @@ func (service *UserLoginService) Login(c *gin.Context) (*ent.User, string, error
 		return nil, "", err
 	}
 
+	return prepareSecondFactor(c, expectedUser)
+}
+
+// Both password and OIDC sign-ins must complete the same local second factor.
+func prepareSecondFactor(c *gin.Context, expectedUser *ent.User) (*ent.User, string, error) {
 	if expectedUser.TwoFactorSecret != "" {
 		twoFaSessionID := uuid.Must(uuid.NewV4())
-		dep.KV().Set(fmt.Sprintf("user_2fa_%s", twoFaSessionID), expectedUser.ID, 600)
+		if err := dependency.FromContext(c).KV().Set("user_2fa_"+twoFaSessionID.String(), expectedUser.ID, 600); err != nil {
+			return nil, "", serializer.NewError(serializer.CodeInternalSetting, "Failed to create second factor session", err)
+		}
 		return expectedUser, twoFaSessionID.String(), nil
 	}
 
@@ -227,7 +234,7 @@ func (service *OtpValidationService) Verify2FA(c *gin.Context) (*ent.User, error
 
 	uid := sessionRaw.(int)
 	ctx := context.WithValue(c, inventory.LoadUserGroup{}, true)
-	expectedUser, err := dep.UserClient().GetByID(ctx, uid)
+	expectedUser, err := dep.UserClient().GetActiveByID(ctx, uid)
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeNotFound, "User not found", err)
 	}
@@ -239,7 +246,9 @@ func (service *OtpValidationService) Verify2FA(c *gin.Context) (*ent.User, error
 		}
 	}
 
-	kv.Delete("user_2fa_", service.SessionID)
+	if consumed, ok := kv.Take("user_2fa_" + service.SessionID); !ok || consumed != uid {
+		return nil, serializer.NewError(serializer.CodeNotFound, "Session not found", nil)
+	}
 	return expectedUser, nil
 }
 

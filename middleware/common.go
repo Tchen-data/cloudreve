@@ -149,7 +149,8 @@ func Logging() gin.HandlerFunc {
 		// Process request
 		c.Next()
 
-		if raw != "" {
+		// The OIDC callback contains short-lived authorization credentials.
+		if raw != "" && path != constants.APIPrefix+"/session/oidc/callback" {
 			path = path + "?" + raw
 		}
 

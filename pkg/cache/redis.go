@@ -128,6 +128,22 @@ func (store *RedisStore) Get(key string) (any, bool) {
 
 }
 
+// Keep the read and delete atomic even on Redis versions before GETDEL.
+var takeValue = redis.NewScript(1, `local v = redis.call("GET", KEYS[1])
+if v then redis.call("DEL", KEYS[1]) end
+return v`)
+
+func (store *RedisStore) Take(key string) (any, bool) {
+	rc := store.pool.Get()
+	defer rc.Close()
+	raw, err := redis.Bytes(takeValue.Do(rc, key))
+	if err != nil {
+		return nil, false
+	}
+	value, err := deserializer(raw)
+	return value, err == nil
+}
+
 // Gets 批量取值
 func (store *RedisStore) Gets(keys []string, prefix string) (map[string]any, []string) {
 	rc := store.pool.Get()

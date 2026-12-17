@@ -76,6 +76,10 @@ func UserDeletePasskey(c *gin.Context) {
 func UserLoginValidation(c *gin.Context) {
 	service := ParametersFromContext[*user.UserLoginService](c, user.LoginParameterCtx{})
 	expectedUser, twoFaSession, err := service.Login(c)
+	completeLogin(c, expectedUser, twoFaSession, err)
+}
+
+func completeLogin(c *gin.Context, expectedUser *ent.User, twoFaSession string, err error) {
 	if err != nil {
 		c.JSON(200, serializer.Err(c, err))
 		c.Abort()
